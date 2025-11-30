@@ -1,0 +1,589 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Turnip-ish: Tiny Garden Adventure (Demo)</title>
+<style>
+  :root{
+    --bg:#2b2130;
+    --ui:#3d303c;
+    --accent:#d9b38c;
+    --heart:#ff6b6b;
+    --panel: rgba(0,0,0,0.35);
+  }
+  html,body{height:100%;margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,"Helvetica Neue",Arial;}
+  body{background:linear-gradient(180deg,#2b2130,#221922);display:flex;align-items:center;justify-content:center;color:#fff}
+  #gameWrap{width:100%;max-width:480px;height:100vh;display:flex;flex-direction:column;position:relative;overflow:hidden;border-radius:28px;box-shadow:0 10px 40px rgba(0,0,0,0.6)}
+  header{padding:10px 14px;background:transparent;display:flex;justify-content:space-between;align-items:center}
+  #title{font-weight:700;letter-spacing:0.4px}
+  #menu{position:absolute;inset:0;background:linear-gradient(180deg, rgba(0,0,0,0.6), rgba(0,0,0,0.75));display:flex;align-items:center;justify-content:center;z-index:40}
+  .menuCard{width:86%;max-width:380px;background:var(--ui);padding:18px;border-radius:16px;text-align:center;box-shadow:0 8px 20px rgba(0,0,0,0.6)}
+  .menuCard h1{margin:0 0 10px 0;font-size:20px}
+  .menuCard p{margin:0 0 20px;color:#e6d6c8;font-size:14px}
+  .btn{display:inline-block;padding:12px 18px;background:var(--accent);color:#2b1a10;border-radius:12px;font-weight:700;touch-action: manipulation}
+  canvas{display:block;background: #452f2f; width:100%; height:calc(100% - 60px)}
+  /* on-screen controls */
+  #controls{position:absolute;bottom:18px;left:14px;right:14px;display:flex;justify-content:space-between;pointer-events:none;z-index:30}
+  .leftPad,.rightPad{pointer-events:auto}
+  .leftPad{width:40%;height:140px;display:flex;align-items:flex-end}
+  .rightPad{width:40%;height:140px;display:flex;align-items:flex-end;justify-content:flex-end}
+  .joystick{width:110px;height:110px;border-radius:999px;background:var(--panel);display:flex;align-items:center;justify-content:center;position:relative;touch-action:none}
+  .stick{width:56px;height:56px;border-radius:999px;background:rgba(200,180,160,0.95)}
+  .actionBtn{width:88px;height:88px;border-radius:999px;background:linear-gradient(180deg,#d1c2a9,#ae9473);display:flex;align-items:center;justify-content:center;font-weight:700;box-shadow:inset 0 -6px 0 rgba(0,0,0,0.08)}
+  /* UI hearts */
+  #hearts{position:absolute;top:72px;left:12px;z-index:35;display:flex;flex-direction:column;gap:6px}
+  .heart{width:28px;height:26px;display:block}
+  /* boss hp */
+  #bossHP{position:absolute;left:12px;top:12px;z-index:35;display:none}
+  .hpBar{height:18px;background:rgba(255,255,255,0.12);border-radius:12px;padding:3px;min-width:160px}
+  .hpFill{height:100%;background:linear-gradient(90deg,#e34b4b,#ff8a6b);border-radius:10px;width:50%}
+  /* small instructions */
+  .hint{position:absolute;right:10px;top:12px;font-size:12px;color:#e7d6c7;z-index:35}
+  /* responsive tweaks */
+  @media (min-width:520px){
+    #gameWrap{height:720px}
+  }
+</style>
+</head>
+<body>
+  <div id="gameWrap" role="application" aria-label="Tiny Garden Adventure">
+    <header><div id="title">Tiny Garden Adventure (Demo)</div><div class="hint">Tap Start ➜</div></header>
+
+    <div id="menu" aria-hidden="false">
+      <div class="menuCard" role="dialog" aria-label="Start menu">
+        <h1>Turnip-ish: A plantastic adventure</h1>
+        <p>Play as a troublemaking root kid who must recover stolen seeds, battle garden bosses and maybe... avoid taxes? Mobile-friendly demo — tap Start Game to play.</p>
+        <div style="display:flex;gap:10px;justify-content:center">
+          <button id="startBtn" class="btn">Start Game</button>
+          <button id="creditsBtn" class="btn" style="background:#8f7c64">Credits</button>
+        </div>
+      </div>
+    </div>
+
+    <canvas id="game" width="720" height="900" aria-label="Game canvas"></canvas>
+
+    <div id="bossHP"><div class="hpBar"><div id="hpFill" class="hpFill"></div></div></div>
+
+    <div id="hearts" aria-hidden="true"></div>
+
+    <div id="controls">
+      <div class="leftPad">
+        <div id="joystick" class="joystick" aria-hidden="false">
+          <div id="stick" class="stick"></div>
+        </div>
+      </div>
+      <div class="rightPad">
+        <div id="action" class="actionBtn" aria-hidden="false">ACT</div>
+      </div>
+    </div>
+  </div>
+
+<script>
+/* Single-file mobile-friendly top-down demo game.
+   Controls:
+    - On mobile: Use on-screen joystick to move, ACT button to attack/interact.
+    - On keyboard (desktop): arrow keys / WASD to move, Space or Enter to ACT.
+*/
+
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d', {alpha:false});
+  let W = canvas.width, H = canvas.height;
+
+  // scale to element size for crisp pixels
+  function resize() {
+    const rect = canvas.getBoundingClientRect();
+    canvas.width = Math.floor(rect.width * devicePixelRatio);
+    canvas.height = Math.floor((rect.height) * devicePixelRatio);
+    ctx.imageSmoothingEnabled = false;
+    W = canvas.width; H = canvas.height;
+  }
+  // Call later after styles applied
+  setTimeout(resize, 50);
+  window.addEventListener('resize', resize);
+
+  // Game state
+  const state = {
+    running: false,
+    map: null,
+    player: null,
+    enemies: [],
+    boss: null,
+    collectibles: [],
+    lastTime: 0,
+    delta: 0,
+    joystick: {x:0,y:0,active:false},
+    action: false,
+  };
+
+  // Small helper for pixel art style drawing
+  function rect(x,y,w,h,c) { ctx.fillStyle=c; ctx.fillRect(x,y,w,h); }
+  function circ(x,y,r,c){ ctx.fillStyle=c; ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill(); }
+
+  // Virtual joystick
+  const js = document.getElementById('joystick');
+  const stick = document.getElementById('stick');
+  const actionBtn = document.getElementById('action');
+  const startBtn = document.getElementById('startBtn');
+  const creditsBtn = document.getElementById('creditsBtn');
+  const menu = document.getElementById('menu');
+  const heartsEl = document.getElementById('hearts');
+  const bossHP = document.getElementById('bossHP');
+  const hpFill = document.getElementById('hpFill');
+
+  // Create a simple map (rooms). We'll use tile grid internally.
+  const TILE = 32;
+  const MAP_W = 24;
+  const MAP_H = 28;
+
+  function newMap() {
+    const m = {w:MAP_W,h:MAP_H,tiles:[]};
+    // default: grass (0) ; 1=wall/floor; 2=house floor; 3=boss room
+    for(let y=0;y<m.h;y++){
+      m.tiles[y] = [];
+      for(let x=0;x<m.w;x++){
+        if(x===0||y===0||x===m.w-1||y===m.h-1) m.tiles[y][x] = 1;
+        else m.tiles[y][x] = 0;
+      }
+    }
+    // house area top-left
+    for(let yy=2;yy<10;yy++) for(let xx=2;xx<14;xx++) m.tiles[yy][xx] = 2;
+    // boss room bottom right
+    for(let yy=16; yy<24; yy++) for(let xx=12; xx<22; xx++) m.tiles[yy][xx] = 3;
+    // add some boxes and obstacles
+    for(let i=0;i<40;i++){
+      const rx = 2 + Math.floor(Math.random()*(MAP_W-4));
+      const ry = 10 + Math.floor(Math.random()*(MAP_H-12));
+      if(m.tiles[ry][rx]===0) m.tiles[ry][rx] = 1;
+    }
+    return m;
+  }
+
+  // Entities
+  function createPlayer() {
+    return {
+      x: (6*TILE)+TILE/2, y:(6*TILE)+TILE/2, w:24, h:28,
+      speed: 120, hp: 6, maxHp:6, facing:0, attackCooldown:0
+    };
+  }
+
+  function spawnEnemies(count=6) {
+    const arr=[];
+    for(let i=0;i<count;i++){
+      arr.push({
+        x:(4+Math.random()*(MAP_W-8))*TILE, y:(12+Math.random()*(MAP_H-16))*TILE,
+        w:22,h:22, speed:50+Math.random()*30, hp:2, alive:true
+      });
+    }
+    return arr;
+  }
+
+  function spawnCollectibles(count=8){
+    const arr=[];
+    for(let i=0;i<count;i++){
+      arr.push({
+        x:(3+Math.random()*(MAP_W-6))*TILE, y:(3+Math.random()*(MAP_H-6))*TILE,
+        kind: 'document', picked:false
+      });
+    }
+    // place boss key in a corner
+    arr.push({x: (18)*TILE, y: (18)*TILE, kind:'key', picked:false});
+    return arr;
+  }
+
+  function createBoss(){
+    return {x: (16*TILE + TILE/2), y:(18*TILE + TILE/2), w:128, h:96, hp:30, maxHp:30, stage:0};
+  }
+
+
+  // collision helpers
+  function aabb(a,b){
+    return !(a.x + a.w/2 < b.x - b.w/2 || a.x - a.w/2 > b.x + b.w/2 || a.y + a.h/2 < b.y - b.h/2 || a.y - a.h/2 > b.y + b.h/2);
+  }
+
+  // map/tile collision check (returns true if blocked)
+  function isBlocked(px,py,w,h){
+    // check four corners
+    const corners = [
+      {x:px - w/2, y:py - h/2},
+      {x:px + w/2, y:py - h/2},
+      {x:px - w/2, y:py + h/2},
+      {x:px + w/2, y:py + h/2},
+    ];
+    for(const c of corners){
+      const tx = Math.floor(c.x / TILE);
+      const ty = Math.floor(c.y / TILE);
+      if(ty<0||tx<0||ty>=state.map.h||tx>=state.map.w) return true;
+      const t = state.map.tiles[ty][tx];
+      if(t===1) return true; // wall
+      // outside main playable area is blocked
+      if(t===2 || t===3 || t===0) continue;
+    }
+    return false;
+  }
+
+  // Draw small pixel-art like scene
+  function drawMap() {
+    // background
+    rect(0,0,W,H,'#2b2b40');
+    // center camera on player
+    const cam = {x: state.player.x - W/2, y: state.player.y - H/2};
+    // draw tiles
+    for(let y=0;y<state.map.h;y++){
+      for(let x=0;x<state.map.w;x++){
+        const t = state.map.tiles[y][x];
+        const rx = x*TILE - cam.x;
+        const ry = y*TILE - cam.y;
+        if(t===0) rect(rx,ry,TILE,TILE,'#5aa05a'); // grass
+        if(t===1) rect(rx,ry,TILE,TILE,'#7b5b4b'); // wall/box
+        if(t===2) rect(rx,ry,TILE,TILE,'#c8a77a'); // house floor
+        if(t===3) rect(rx,ry,TILE,TILE,'#6b3b3b'); // boss floor
+        // simple grid lines for style
+        ctx.strokeStyle = 'rgba(0,0,0,0.06)';
+        ctx.strokeRect(Math.round(rx)+0.5,Math.round(ry)+0.5,TILE,TILE);
+      }
+    }
+    // crates and objects: draw small piles
+    // draw collectibles
+    for(const c of state.collectibles){
+      if(c.picked) continue;
+      const rx = c.x - cam.x, ry = c.y - cam.y;
+      if(c.kind==='document'){
+        ctx.fillStyle = '#f4e9d8'; ctx.fillRect(rx-7,ry-6,14,10);
+        ctx.fillStyle = '#bda085'; ctx.fillRect(rx-7,ry-5,14,2);
+      } else {
+        // key or other
+        ctx.fillStyle='#ffd84d'; ctx.fillRect(rx-8,ry-8,16,16);
+      }
+    }
+
+    // draw enemies
+    for(const e of state.enemies){
+      if(!e.alive) continue;
+      const rx = e.x - cam.x, ry = e.y - cam.y;
+      // body
+      rect(rx-11,ry-11,22,22,'#6b6b3b');
+      circ(rx-5,ry-4,3,'#2e2e1a');
+      ctx.fillStyle = '#2a2a2a';
+      ctx.fillRect(rx-11,ry+4,22,4);
+    }
+
+    // boss
+    if(state.boss){
+      const b = state.boss;
+      const rx = b.x - cam.x, ry = b.y - cam.y;
+      // big blob with crown
+      rect(rx - b.w/2, ry - b.h/2, b.w, b.h, '#c54747');
+      rect(rx - b.w/2 + 12, ry - b.h/2 - 12, 40, 12, '#ffd24d');
+      // boss eyes
+      circ(rx-20,ry-6,5,'#fff'); circ(rx+18,ry-6,5,'#fff');
+      circ(rx-20,ry-6,2,'#2b2b2b'); circ(rx+18,ry-6,2,'#2b2b2b');
+    }
+
+    // draw player
+    const p = state.player;
+    const prx = p.x - cam.x, pry = p.y - cam.y;
+    // player body: tiny root-child
+    rect(prx - 12, pry - 12, 24, 24, '#f7e7d4');
+    rect(prx - 10, pry + 8, 20, 6, '#8aa87a'); // leaf cape
+    circ(prx, pry-6, 6, '#2b7d3b'); // leaf on head
+    // small tool
+    ctx.fillStyle = '#8b8b8b';
+    ctx.fillRect(prx+8,pry+2,8,4);
+
+    // UI overlay: hearts drawn in DOM element but also show a minimal overlay in canvas
+    drawTopLeftOverlay();
+  }
+
+  function drawTopLeftOverlay() {
+    // (we use DOM hearts element for crisp look; canvas overlay not necessary)
+  }
+
+  // update hearts DOM
+  function updateHearts() {
+    heartsEl.innerHTML = '';
+    for(let i=0;i<state.player.maxHp;i++){
+      const s = document.createElement('div');
+      s.className='heart';
+      // filled or empty
+      const filled = (i < state.player.hp);
+      s.innerHTML = filled ? heartSVG(true) : heartSVG(false);
+      heartsEl.appendChild(s);
+    }
+  }
+  function heartSVG(filled=true){
+    if(filled) return `<svg viewBox="0 0 32 28" width="28" height="26"><path d="M16 26s-12-7.4-12-14.2C4 6 8 2 12 2c2.6 0 3.9 1.2 4 2.1C16.1 3.2 17.4 2 20 2c4 0 8 4 8 9.8C28 18.6 16 26 16 26z" fill="${'#ff6b6b'}"/></svg>`; 
+    return `<svg viewBox="0 0 32 28" width="28" height="26"><path d="M16 26s-12-7.4-12-14.2C4 6 8 2 12 2c2.6 0 3.9 1.2 4 2.1C16.1 3.2 17.4 2 20 2c4 0 8 4 8 9.8C28 18.6 16 26 16 26z" fill="rgba(255,255,255,0.12)"/></svg>`; 
+  }
+
+  // main update loop
+  function update(time) {
+    if(!state.running) return;
+    if(!state.lastTime) state.lastTime = time;
+    state.delta = Math.min(0.06, (time - state.lastTime)/1000); // clamp
+    state.lastTime = time;
+
+    const dt = state.delta;
+
+    // handle input: joystick vector normalized
+    let mvx = state.joystick.x;
+    let mvy = state.joystick.y;
+    const len = Math.hypot(mvx,mvy);
+    if(len > 1) { mvx /= len; mvy /= len; }
+
+    // player movement
+    const play = state.player;
+    if(len > 0.1){
+      const nx = play.x + mvx * play.speed * dt;
+      const ny = play.y + mvy * play.speed * dt;
+      if(!isBlocked(nx, play.y, play.w, play.h)) play.x = nx;
+      if(!isBlocked(play.x, ny, play.w, play.h)) play.y = ny;
+    }
+
+    // attack handling
+    if(state.action && play.attackCooldown <= 0){
+      // simple melee attack: damage nearby enemy
+      for(const e of state.enemies){
+        if(!e.alive) continue;
+        const d = Math.hypot(e.x - play.x, e.y - play.y);
+        if(d < 46){ e.hp -= 2; if(e.hp <= 0){ e.alive=false; } }
+      }
+      // boss
+      if(state.boss){
+        const d = Math.hypot(state.boss.x - play.x, state.boss.y - play.y);
+        if(d < 120){ state.boss.hp -= 2; if(state.boss.hp < 0) state.boss.hp = 0; }
+      }
+      play.attackCooldown = 0.45;
+    }
+    if(play.attackCooldown > 0) play.attackCooldown -= dt;
+
+    // enemies simple AI: move toward player
+    for(const e of state.enemies){
+      if(!e.alive) continue;
+      const dx = play.x - e.x, dy = play.y - e.y;
+      const d = Math.hypot(dx,dy);
+      if(d > 4){
+        e.x += (dx/d) * e.speed * dt;
+        e.y += (dy/d) * e.speed * dt;
+      }
+      // enemy attack if close
+      if(d < 28){
+        // damage player occasionally
+        if(!e._cool || e._cool <= 0){
+          play.hp = Math.max(0, play.hp - 1);
+          e._cool = 1.0 + Math.random()*0.6;
+          updateHearts();
+        }
+      }
+      if(e._cool) e._cool -= dt;
+    }
+
+    // boss behavior - simple: if hp>0 move slowly and do slam
+    if(state.boss && state.boss.hp > 0){
+      const b = state.boss;
+      // reveal boss hp UI
+      bossHP.style.display = 'block';
+      const d = Math.hypot(b.x - play.x, b.y - play.y);
+      if(d > 10){
+        b.x += ((play.x - b.x)/d) * 40 * dt;
+        b.y += ((play.y - b.y)/d) * 40 * dt;
+      }
+      if(!b._cool) b._cool = 1.2;
+      b._cool -= dt;
+      if(b._cool <= 0){
+        // slam attack if close
+        if(Math.hypot(b.x - play.x, b.y - play.y) < 120){
+          play.hp = Math.max(0, play.hp - 2);
+          updateHearts();
+        }
+        b._cool = 1.2 + Math.random()*0.8;
+      }
+      // update boss HP fill
+      hpFill.style.width = `${(b.hp / b.maxHp)*100}%`;
+    } else {
+      bossHP.style.display = 'none';
+    }
+
+    // collectibles pickup
+    for(const c of state.collectibles){
+      if(c.picked) continue;
+      if(Math.hypot(c.x - play.x, c.y - play.y) < 28){
+        c.picked = true;
+        // small reward: heal or give score
+        if(c.kind === 'document'){
+          play.hp = Math.min(play.maxHp, play.hp + 1);
+          updateHearts();
+        } else if(c.kind === 'key'){
+          // key could unlock boss room or change something; for demo heal a lot
+          play.hp = play.maxHp;
+          updateHearts();
+        }
+      }
+    }
+
+    // simple lose/win conditions
+    if(play.hp <= 0){
+      // game over
+      state.running = false;
+      showMenu("Game Over — Tap Restart");
+      return;
+    }
+    if(state.boss && state.boss.hp <= 0){
+      state.running = false;
+      showMenu("You beat the garden boss! Demo complete.");
+      return;
+    }
+
+    // render
+    render();
+
+    requestAnimationFrame(update);
+  }
+
+  function render() {
+    // clear canvas at pixel level
+    ctx.clearRect(0,0,W,H);
+    // draw map and entities
+    drawMap();
+    // draw joystick hint overlay
+    // (we rely on DOM controls)
+  }
+
+  // menu functions
+  function showMenu(message) {
+    // show menu with message
+    const c = menu.querySelector('.menuCard h1');
+    const p = menu.querySelector('.menuCard p');
+    c.textContent = message || "Tiny Garden Adventure";
+    p.textContent = "Tap Start Game to play again.";
+    menu.style.display = 'flex';
+    menu.setAttribute('aria-hidden','false');
+  }
+
+  function startGame() {
+    // initialize map and entities
+    state.map = newMap();
+    state.player = createPlayer();
+    state.enemies = spawnEnemies(6);
+    state.collectibles = spawnCollectibles(9);
+    state.boss = createBoss();
+    state.player.hp = state.player.maxHp;
+    updateHearts();
+    // hide menu, start loop
+    menu.style.display = 'none';
+    menu.setAttribute('aria-hidden','true');
+    state.running = true;
+    state.lastTime = 0;
+    requestAnimationFrame(update);
+  }
+
+  // input handling: joystick touch/mouse
+  function handleJSstart(e){
+    e.preventDefault();
+    state.joystick.active = true;
+  }
+  function handleJSmove(e){
+    if(!state.joystick.active) return;
+    const rect = js.getBoundingClientRect();
+    const touch = (e.touches && e.touches[0]) || e;
+    const cx = rect.left + rect.width/2;
+    const cy = rect.top + rect.height/2;
+    const dx = (touch.clientX - cx) / (rect.width/2);
+    const dy = (touch.clientY - cy) / (rect.height/2);
+    const mag = Math.hypot(dx,dy);
+    const nx = Math.max(-1,Math.min(1,dx));
+    const ny = Math.max(-1,Math.min(1,dy));
+    state.joystick.x = nx;
+    state.joystick.y = ny;
+    // move stick visual
+    const maxMove = rect.width/2 - 28;
+    stick.style.transform = `translate(${nx*maxMove}px, ${ny*maxMove}px)`;
+  }
+  function handleJSend(e){
+    state.joystick.active = false;
+    state.joystick.x = 0; state.joystick.y = 0;
+    stick.style.transform = `translate(0px,0px)`;
+  }
+
+  // action button
+  actionBtn.addEventListener('touchstart', (e)=>{ e.preventDefault(); state.action=true; });
+  actionBtn.addEventListener('touchend', (e)=>{ e.preventDefault(); state.action=false; });
+  actionBtn.addEventListener('mousedown', ()=> state.action=true);
+  actionBtn.addEventListener('mouseup', ()=> state.action=false);
+
+  // joystick events
+  js.addEventListener('touchstart', handleJSstart, {passive:false});
+  js.addEventListener('touchmove', handleJSmove, {passive:false});
+  js.addEventListener('touchend', handleJSend, {passive:false});
+  js.addEventListener('mousedown', handleJSstart);
+  window.addEventListener('mousemove', handleJSmove);
+  window.addEventListener('mouseup', handleJSend);
+
+  // keyboard fallback
+  const keys = {};
+  window.addEventListener('keydown', (e)=>{
+    keys[e.key] = true;
+    // start game on Enter if menu visible
+    if(!state.running && (e.key === 'Enter' || e.key === ' ')) startBtn.click();
+  });
+  window.addEventListener('keyup', (e)=>{ keys[e.key] = false; });
+
+  function pollKeyboardToJoystick() {
+    let nx=0, ny=0;
+    if(keys['ArrowLeft']||keys['a']||keys['A']) nx -= 1;
+    if(keys['ArrowRight']||keys['d']||keys['D']) nx += 1;
+    if(keys['ArrowUp']||keys['w']||keys['W']) ny -= 1;
+    if(keys['ArrowDown']||keys['s']||keys['S']) ny += 1;
+    state.joystick.x = nx; state.joystick.y = ny;
+    // reflect stick position visually (on desktop)
+    const rect = js.getBoundingClientRect ? js.getBoundingClientRect() : {width:110,height:110};
+    const maxMove = rect.width/2 - 28;
+    stick.style.transform = `translate(${nx*maxMove}px, ${ny*maxMove}px)`;
+    // action key
+    state.action = !!(keys[' '] || keys['Enter']);
+    setTimeout(pollKeyboardToJoystick, 40);
+  }
+  pollKeyboardToJoystick();
+
+  // start/menu wiring
+  startBtn.addEventListener('click', startGame);
+  creditsBtn.addEventListener('click', ()=>{
+    const c = menu.querySelector('.menuCard h1');
+    const p = menu.querySelector('.menuCard p');
+    c.textContent = "Credits & Controls";
+    p.innerHTML = "Mobile demo by You • Joystick to move • ACT to attack or interact.<br><small style='opacity:0.85'>This is an original demo inspired by garden-adventure vibes.</small>";
+  });
+
+  // show initial hearts
+  // prepare initial DOM hearts (hidden until start)
+  updateHearts();
+
+  // nice little animate loop to show background when menu is open
+  let bgAnim = 0;
+  function menuLoop(){
+    if(menu.style.display !== 'none'){
+      // subtly animate background canvas for menu
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      // tile a soothing pattern
+      const cols = 6;
+      const rows = 6;
+      const cellW = W/cols, cellH = H/rows;
+      for(let i=0;i<cols;i++){
+        for(let j=0;j<rows;j++){
+          const hue = 120 + ((i+j+Math.floor(bgAnim))%10)*4;
+          rect(i*cellW, j*cellH, cellW + 1, cellH + 1, `hsl(${hue} 20% 20% / 0.22)`);
+        }
+      }
+    }
+    bgAnim += 0.002;
+    requestAnimationFrame(menuLoop);
+  }
+  menuLoop();
+
+  // Accessibility: enable landscape orientation hint for mobile players
+  // (not forcing orientation)
+})();
+</script>
+</body>
+</html>
